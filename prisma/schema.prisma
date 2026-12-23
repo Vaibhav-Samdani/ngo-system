@@ -1,0 +1,494 @@
+// NGO Accounting & Donation Management System
+// Prisma schema — PostgreSQL. All monetary values use Decimal(14,2); never Float.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// AUTH (Better Auth core tables + username plugin)
+// Field names/shape follow what Better Auth's Prisma adapter expects.
+// ============================================================================
+
+enum UserRole {
+  ADMIN
+  ACCOUNTANT
+  DATA_ENTRY_OPERATOR
+}
+
+model User {
+  id                  String   @id @default(cuid())
+  name                String
+  username            String   @unique
+  displayUsername     String?
+  email               String   @unique
+  emailVerified       Boolean  @default(true)
+  phoneNumber         String?  @unique // 10-digit numeric string (e.g. "9079245896")
+  phoneNumberVerified Boolean  @default(false)
+  role                UserRole @default(DATA_ENTRY_OPERATOR)
+  isActive            Boolean  @default(true)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  sessions             Session[]
+  accounts             Account[]
+  activityLogs         ActivityLog[]
+  recordedDonations    Donation[]           @relation("DonationRecordedBy")
+  recordedExpenses     Expense[]            @relation("ExpenseRecordedBy")
+  postedJournalEntries JournalEntry[]       @relation("JournalEntryPostedBy")
+  reconciliations      BankReconciliation[] @relation("ReconciliationReviewedBy")
+
+  @@map("user")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("session")
+}
+
+// OAuth/credential provider rows Better Auth itself manages.
+model Account {
+  id                    String    @id @default(cuid())
+  userId                String
+  accountId             String
+  providerId            String
+  accessToken           String?
+  refreshToken          String?
+  idToken               String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, accountId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id @default(cuid())
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@map("verification")
+}
+
+// ============================================================================
+// DONORS & FUNDS
+// ============================================================================
+
+model Donor {
+  id            String   @id @default(cuid())
+  donorCode     String   @unique // e.g. DNR-00001, used on receipts
+  name          String
+  email         String?
+  phone         String?
+  whatsappOptIn Boolean  @default(false) // required before sending template messages outside the 24h window
+  panOrTaxId    String?  // for 80G-style tax receipts
+  address       String?
+  city          String?
+  state         String?
+  postalCode    String?
+  country       String?  @default("India")
+  notes         String?
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  donations        Donation[]
+  whatsappMessages WhatsAppMessage[]
+
+  @@index([name])
+  @@index([phone])
+}
+
+model Fund {
+  id           String   @id @default(cuid())
+  code         String   @unique // e.g. GENERAL, EDUCATION, DISASTER-RELIEF
+  name         String
+  description  String?
+  isRestricted Boolean  @default(false) // donor-restricted fund vs. general fund
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  donations    Donation[]
+  journalLines JournalEntryLine[]
+  expenses     Expense[]
+}
+
+enum DonationMode {
+  CASH
+  BANK_TRANSFER
+  CHEQUE
+  UPI
+  CARD
+  ONLINE_GATEWAY
+}
+
+enum DonationStatus {
+  RECORDED  // posted to ledger
+  CANCELLED // reversed via a reversal journal entry, never deleted
+}
+
+model Donation {
+  id              String         @id @default(cuid())
+  receiptNumber   String         @unique // sequential, human-readable: RCPT-2026-00001
+  donorId         String
+  fundId          String
+  amount          Decimal        @db.Decimal(14, 2)
+  mode            DonationMode
+  donationDate    DateTime       @default(now())
+  status          DonationStatus @default(RECORDED)
+  cancelledReason String?
+  cancelledAt     DateTime?
+  recordedById    String
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  donor            Donor             @relation(fields: [donorId], references: [id])
+  fund             Fund              @relation(fields: [fundId], references: [id])
+  recordedBy       User              @relation("DonationRecordedBy", fields: [recordedById], references: [id])
+  receipt          DonationReceipt?
+  journalEntry     JournalEntry?
+  whatsappMessages WhatsAppMessage[]
+
+  @@index([donorId])
+  @@index([fundId])
+  @@index([donationDate])
+}
+
+model ReceiptSequence {
+  id         String @id @default(cuid())
+  fyKey      String @unique // e.g. "2026-27"
+  lastNumber Int    @default(0)
+  updatedAt  DateTime @updatedAt
+}
+
+model DonationReceipt {
+  id            String   @id @default(cuid())
+  donationId    String   @unique
+  receiptNumber String   @unique // e.g. RCPT-2026-27-00001
+  panSnapshot   String?
+  is80GEligible Boolean  @default(false)
+  issuedCount   Int      @default(1)
+  lastIssuedAt  DateTime @default(now())
+  generatedAt   DateTime @default(now())
+
+  donation Donation @relation(fields: [donationId], references: [id])
+}
+
+// ============================================================================
+// DOUBLE-ENTRY ACCOUNTING
+// ============================================================================
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+model AccountCategory {
+  id        String      @id @default(cuid())
+  name      String      @unique // e.g. "Cash & Bank", "Donation Income", "Program Expenses"
+  type      AccountType
+  createdAt DateTime    @default(now())
+
+  accounts Account_[]
+}
+
+// Named Account_ to avoid clashing with Better Auth's "Account" model above.
+model Account_ {
+  id         String      @id @default(cuid())
+  code       String      @unique // chart-of-accounts code, e.g. 1001, 4001
+  name       String
+  type       AccountType
+  categoryId String
+  isSystem   Boolean     @default(false) // system accounts (Cash-in-Hand, Bank) can't be deleted
+  isActive   Boolean     @default(true)
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  category         AccountCategory    @relation(fields: [categoryId], references: [id])
+  journalLines     JournalEntryLine[]
+  bankAccount      BankAccount?
+  cashTransactions CashTransaction[]
+
+  @@map("ledger_account")
+}
+
+enum JournalEntryStatus {
+  POSTED
+  REVERSED
+}
+
+enum JournalEntrySourceType {
+  DONATION
+  EXPENSE
+  MANUAL
+  BANK_RECONCILIATION
+  REVERSAL
+}
+
+model JournalEntry {
+  id           String                 @id @default(cuid())
+  entryNumber  String                 @unique // JE-2026-000001
+  entryDate    DateTime               @default(now())
+  narration    String
+  sourceType   JournalEntrySourceType
+  status       JournalEntryStatus     @default(POSTED)
+  donationId   String?                @unique
+  expenseId    String?                @unique
+  reversesId   String?                @unique // points to the entry this one reverses
+  reversedById String?                @unique // points to the reversal entry, if this one was reversed
+  postedById   String
+  createdAt    DateTime               @default(now())
+
+  donation   Donation?          @relation(fields: [donationId], references: [id])
+  expense    Expense?           @relation(fields: [expenseId], references: [id])
+  reverses   JournalEntry?      @relation("ReversalLink", fields: [reversesId], references: [id])
+  reversedBy JournalEntry?      @relation("ReversalLink")
+  postedBy   User               @relation("JournalEntryPostedBy", fields: [postedById], references: [id])
+  lines      JournalEntryLine[]
+
+  @@index([entryDate])
+  @@index([sourceType])
+}
+
+enum EntrySide {
+  DEBIT
+  CREDIT
+}
+
+model JournalEntryLine {
+  id             String    @id @default(cuid())
+  journalEntryId String
+  accountId      String
+  fundId         String?
+  side           EntrySide
+  amount         Decimal   @db.Decimal(14, 2)
+  memo           String?
+
+  journalEntry JournalEntry @relation(fields: [journalEntryId], references: [id], onDelete: Cascade)
+  account      Account_     @relation(fields: [accountId], references: [id])
+  fund         Fund?        @relation(fields: [fundId], references: [id])
+
+  @@index([accountId])
+  @@index([fundId])
+  @@index([journalEntryId])
+}
+
+// ============================================================================
+// EXPENSES, CASH & BANK
+// ============================================================================
+
+enum ExpenseStatus {
+  RECORDED
+  CANCELLED
+}
+
+model Expense {
+  id                String        @id @default(cuid())
+  expenseNumber     String        @unique // EXP-2026-000001
+  description       String
+  amount            Decimal       @db.Decimal(14, 2)
+  fundId            String
+  categoryAccountId String        // which expense ledger account this hits
+  paidFrom          DonationMode  // reuses the same payment-mode enum (cash/bank/cheque/upi/card)
+  expenseDate       DateTime      @default(now())
+  vendor            String?
+  status            ExpenseStatus @default(RECORDED)
+  cancelledReason   String?
+  recordedById      String
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  fund         Fund          @relation(fields: [fundId], references: [id])
+  recordedBy   User          @relation("ExpenseRecordedBy", fields: [recordedById], references: [id])
+  journalEntry JournalEntry?
+
+  approvalNote   String?
+  needsChecker   Boolean       @default(false)
+  checkedById    String?
+  checkedAt      DateTime?
+
+  @@index([expenseDate])
+  @@index([fundId])
+}
+
+model CashTransaction {
+  id          String   @id @default(cuid())
+  accountId   String   // the Cash-in-Hand ledger account
+  amount      Decimal  @db.Decimal(14, 2) // positive = receipt, negative = payment
+  description String
+  occurredAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  account Account_ @relation(fields: [accountId], references: [id])
+}
+
+model BankAccount {
+  id              String   @id @default(cuid())
+  ledgerAccountId String   @unique
+  bankName        String
+  accountName     String
+  accountNumber   String
+  ifscOrSwift     String?
+  currentBalance  Decimal  @db.Decimal(14, 2) @default(0)
+  isActive        Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  ledgerAccount Account_          @relation(fields: [ledgerAccountId], references: [id])
+  transactions  BankTransaction[]
+}
+
+enum BankTransactionSource {
+  IMPORTED // from an Excel/CSV bank statement import
+  SYSTEM   // generated from a posted journal entry
+}
+
+enum ReconciliationStatus {
+  UNMATCHED
+  MATCHED
+  PENDING_REVIEW
+}
+
+model BankTransaction {
+  id                        String               @id @default(cuid())
+  bankAccountId             String
+  transactionDate           DateTime
+  description               String
+  referenceNumber           String?
+  debit                     Decimal?             @db.Decimal(14, 2)
+  credit                    Decimal?             @db.Decimal(14, 2)
+  source                    BankTransactionSource
+  importBatchId             String?
+  matchedJournalEntryLineId String?              @unique
+  reconciliationStatus      ReconciliationStatus @default(UNMATCHED)
+  createdAt                 DateTime             @default(now())
+
+  bankAccount           BankAccount          @relation(fields: [bankAccountId], references: [id])
+  reconciliationRecords BankReconciliation[]
+
+  @@index([bankAccountId])
+  @@index([transactionDate])
+  @@index([reconciliationStatus])
+}
+
+model BankReconciliation {
+  id                String   @id @default(cuid())
+  bankTransactionId String
+  matchedByUserId   String
+  matchType         String   // "AUTO_EXACT" | "MANUAL"
+  notes             String?
+  reconciledAt      DateTime @default(now())
+
+  bankTransaction BankTransaction @relation(fields: [bankTransactionId], references: [id])
+  matchedBy       User            @relation("ReconciliationReviewedBy", fields: [matchedByUserId], references: [id])
+}
+
+// ============================================================================
+// WHATSAPP INTEGRATION
+// ============================================================================
+
+enum WhatsAppMessageType {
+  RECEIPT
+  THANK_YOU
+  REMINDER
+  APPEAL
+  FESTIVAL_GREETING
+  CUSTOM
+}
+
+enum WhatsAppMessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+model WhatsAppMessage {
+  id            String                @id @default(cuid())
+  donorId       String?
+  donationId    String?
+  toPhoneNumber String
+  messageType   WhatsAppMessageType
+  templateName  String?
+  payload       Json                  // the exact request body sent to Graph API, for audit/debugging
+  metaMessageId String?               @unique // "messages[0].id" returned by Graph API
+  status        WhatsAppMessageStatus @default(QUEUED)
+  errorDetail   String?
+  sentAt        DateTime?
+  deliveredAt   DateTime?
+  readAt        DateTime?
+  createdAt     DateTime              @default(now())
+
+  retryCount     Int           @default(0)
+  lastAttemptAt  DateTime?
+
+  donor    Donor?    @relation(fields: [donorId], references: [id])
+  donation Donation? @relation(fields: [donationId], references: [id])
+
+  @@index([metaMessageId])
+  @@index([donorId])
+  @@index([status])
+}
+
+// ============================================================================
+// AUDIT / ACTIVITY LOG
+// ============================================================================
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  CANCEL
+  LOGIN
+  LOGOUT
+  EXPORT
+}
+
+model ActivityLog {
+  id            String      @id @default(cuid())
+  userId        String
+  action        AuditAction
+  entityType    String      // e.g. "Donation", "Expense", "JournalEntry"
+  entityId      String
+  previousValue Json?
+  newValue      Json?
+  ipAddress     String?
+  createdAt     DateTime    @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([entityType, entityId])
+  @@index([userId])
+  @@index([createdAt])
+}
+
