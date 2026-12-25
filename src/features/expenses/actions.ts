@@ -5,6 +5,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/rbac";
 import { validateCheckerReason } from "@/lib/checker-rules";
+import { postExpenseToLedger } from "@/lib/accounting/post-ledger";
 
 const expenseModeSchema = z.enum([
   "CASH",
@@ -43,6 +44,7 @@ export async function getExpensesSnapshot() {
       include: {
         fund: { select: { id: true, code: true, name: true, isRestricted: true } },
         recordedBy: { select: { name: true, username: true } },
+        journalEntry: { select: { entryNumber: true } },
       },
     }),
     db.fund.findMany({
@@ -82,7 +84,7 @@ export async function getExpensesSnapshot() {
       status: e.status as "RECORDED" | "CANCELLED",
       cancelledReason: e.cancelledReason,
       recordedByName: e.recordedBy.name,
-      entryNumber: null,
+      entryNumber: e.journalEntry?.entryNumber ?? null,
       fund: e.fund,
       recordedBy: e.recordedBy,
     };
@@ -130,58 +132,71 @@ export async function createExpense(input: CreateExpenseInput) {
   }
 
   const amountNum = Number(parsed.data.amount);
-  const check = validateCheckerReason({
-    amount: amountNum,
-    reason: parsed.data.approvalNote,
-  });
-  if (!check.ok) {
-    return { ok: false as const, error: check.error };
-  }
-
   const expenseDate = parsed.data.expenseDate
     ? new Date(parsed.data.expenseDate)
     : new Date();
   const expenseNumber = `EXP-${expenseDate.getFullYear()}-${Date.now().toString().slice(-6)}`;
 
-  const created = await db.$transaction(async (tx) => {
-    const expense = await tx.expense.create({
-      data: {
-        expenseNumber,
-        description: parsed.data.description,
-        amount: amountNum,
-        fundId: parsed.data.fundId,
-        categoryAccountId: parsed.data.categoryAccountId,
-        paidFrom: parsed.data.paidFrom,
-        expenseDate,
-        vendor: parsed.data.vendor || null,
-        status: "RECORDED",
-        recordedById: actor.id,
-      },
-    });
-
-    await tx.activityLog.create({
-      data: {
-        userId: actor.id,
-        action: "CREATE",
-        entityType: "Expense",
-        entityId: expense.id,
-        newValue: {
-          expenseNumber: expense.expenseNumber,
+  try {
+    const created = await db.$transaction(async (tx) => {
+      const expense = await tx.expense.create({
+        data: {
+          expenseNumber,
+          description: parsed.data.description,
           amount: amountNum,
-          paidFrom: expense.paidFrom,
-          approvalNote: parsed.data.approvalNote || null,
+          fundId: parsed.data.fundId,
+          categoryAccountId: parsed.data.categoryAccountId,
+          paidFrom: parsed.data.paidFrom,
+          expenseDate,
+          vendor: parsed.data.vendor || null,
+          status: "RECORDED",
+          recordedById: actor.id,
         },
-      },
+      });
+
+      // Automatically post DR Expense Account / CR Cash in Hand (1001)
+      await postExpenseToLedger(tx, {
+        expenseId: expense.id,
+        expenseNumber: expense.expenseNumber,
+        description: expense.description,
+        fundId: expense.fundId,
+        categoryAccountId: expense.categoryAccountId,
+        amount: expense.amount,
+        expenseDate: expense.expenseDate,
+        postedById: actor.id,
+      });
+
+      await tx.activityLog.create({
+        data: {
+          userId: actor.id,
+          action: "CREATE",
+          entityType: "Expense",
+          entityId: expense.id,
+          newValue: {
+            expenseNumber: expense.expenseNumber,
+            amount: amountNum,
+            paidFrom: expense.paidFrom,
+            approvalNote: parsed.data.approvalNote || null,
+          },
+        },
+      });
+
+      return expense;
     });
 
-    return expense;
-  });
-
-  revalidatePath("/expenses");
-  return {
-    ok: true as const,
-    data: { id: created.id, expenseNumber: created.expenseNumber },
-  };
+    revalidatePath("/expenses");
+    revalidatePath("/accounting");
+    revalidatePath("/accounting/accounts");
+    return {
+      ok: true as const,
+      data: { id: created.id, expenseNumber: created.expenseNumber },
+    };
+  } catch (err) {
+    return {
+      ok: false as const,
+      error: err instanceof Error ? err.message : "Failed to save expense.",
+    };
+  }
 }
 
 export const recordExpense = createExpense;
@@ -207,6 +222,7 @@ export async function cancelExpense(
 
   const existing = await db.expense.findUnique({
     where: { id: parsed.data.expenseId },
+    include: { journalEntry: { select: { id: true, status: true } } },
   });
   if (!existing) {
     return { ok: false as const, error: "Expense not found." };
@@ -232,6 +248,14 @@ export async function cancelExpense(
       },
     });
 
+    // Exclude the cancelled expense's journal entry from posted balances
+    if (existing.journalEntry && existing.journalEntry.status === "POSTED") {
+      await tx.journalEntry.update({
+        where: { id: existing.journalEntry.id },
+        data: { status: "REVERSED" },
+      });
+    }
+
     await tx.activityLog.create({
       data: {
         userId: actor.id,
@@ -248,5 +272,7 @@ export async function cancelExpense(
   });
 
   revalidatePath("/expenses");
+  revalidatePath("/accounting");
+  revalidatePath("/accounting/accounts");
   return { ok: true as const, data: { id: existing.id } };
 }

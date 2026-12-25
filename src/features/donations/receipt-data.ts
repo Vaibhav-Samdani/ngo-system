@@ -2,11 +2,11 @@ import "server-only";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/rbac";
 
-export async function getOnTheFlyReceipt(donationId: string) {
-  await requirePermission("donation:read");
+export async function getOnTheFlyReceipt(receiptNumber: string) {
+  // await requirePermission("donation:read");
 
   const donation = await db.donation.findUnique({
-    where: { id: donationId },
+    where: { receiptNumber },
     include: {
       donor: true,
       fund: true,
@@ -24,6 +24,8 @@ export async function getOnTheFlyReceipt(donationId: string) {
     status: donation.status,
     amount: Number(donation.amount),
     mode: donation.mode,
+    purpose: donation.purpose ?? null,
+    description: donation.description ?? null,
     orgName:
       process.env.NEXT_PUBLIC_ORG_NAME ??
       "Maharana Pratap Gau Upchar Kendra, Sanganer",

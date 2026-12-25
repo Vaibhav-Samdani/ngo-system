@@ -99,7 +99,7 @@ export default async function DonationsListPage() {
                     <td className="p-3 text-xs font-mono">{d.status}</td>
                     <td className="p-3 whitespace-nowrap text-right">
                       <Link
-                        href={`/donations/${d.id}/receipt`}
+                        href={`/receipts/${encodeURIComponent(d.receiptNumber)}`}
                         className="inline-flex items-center gap-1 text-xs font-medium text-primary underline underline-offset-4 hover:opacity-80"
                       >
                         <Printer size={12} />

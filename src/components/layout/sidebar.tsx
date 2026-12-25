@@ -1,3 +1,4 @@
+
 "use client";
 
 import Link from "next/link";
@@ -8,13 +9,14 @@ import {
   HandCoins,
   BookOpen,
   Wallet,
-  Landmark,
   FileBarChart,
   Shield,
   History,
   X,
   HeartHandshake,
+  ChevronRight,
 } from "lucide-react";
+
 import { useUIStore } from "@/stores/ui-store";
 import type { Role } from "@/lib/rbac";
 import { cn } from "@/lib/utils";
@@ -27,15 +29,54 @@ type NavItem = {
 };
 
 const NAV_ITEMS: NavItem[] = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, roles: ["ADMIN", "ACCOUNTANT", "DATA_ENTRY_OPERATOR"] },
-  { href: "/donors", label: "Donors", icon: Users, roles: ["ADMIN", "ACCOUNTANT", "DATA_ENTRY_OPERATOR"] },
-  { href: "/donations", label: "Donations", icon: HandCoins, roles: ["ADMIN", "ACCOUNTANT", "DATA_ENTRY_OPERATOR"] },
-  { href: "/accounting", label: "Accounting", icon: BookOpen, roles: ["ADMIN", "ACCOUNTANT"] },
-  { href: "/expenses", label: "Expenses", icon: Wallet, roles: ["ADMIN", "ACCOUNTANT"] },
-  { href: "/reconciliation", label: "Bank Reconciliation", icon: Landmark, roles: ["ADMIN", "ACCOUNTANT"] },
-  { href: "/reports", label: "Financial Reports", icon: FileBarChart, roles: ["ADMIN", "ACCOUNTANT"] },
-  { href: "/users", label: "User Management", icon: Shield, roles: ["ADMIN"] },
-  { href: "/audit-log", label: "Activity Logs", icon: History, roles: ["ADMIN"] },
+  {
+    href: "/dashboard",
+    label: "Dashboard",
+    icon: LayoutDashboard,
+    roles: ["ADMIN", "ACCOUNTANT", "DATA_ENTRY_OPERATOR"],
+  },
+  {
+    href: "/donors",
+    label: "Donors",
+    icon: Users,
+    roles: ["ADMIN", "ACCOUNTANT", "DATA_ENTRY_OPERATOR"],
+  },
+  {
+    href: "/donations",
+    label: "Donations",
+    icon: HandCoins,
+    roles: ["ADMIN", "ACCOUNTANT", "DATA_ENTRY_OPERATOR"],
+  },
+  {
+    href: "/accounts",
+    label: "Accounting",
+    icon: BookOpen,
+    roles: ["ADMIN", "ACCOUNTANT"],
+  },
+  {
+    href: "/expenses",
+    label: "Expenses",
+    icon: Wallet,
+    roles: ["ADMIN", "ACCOUNTANT"],
+  },
+  {
+    href: "/reports",
+    label: "Financial Reports",
+    icon: FileBarChart,
+    roles: ["ADMIN", "ACCOUNTANT"],
+  },
+  {
+    href: "/users",
+    label: "User Management",
+    icon: Shield,
+    roles: ["ADMIN"],
+  },
+  {
+    href: "/audit-log",
+    label: "Activity Logs",
+    icon: History,
+    roles: ["ADMIN"],
+  },
 ];
 
 export function Sidebar({
@@ -46,29 +87,105 @@ export function Sidebar({
   variant?: "desktop" | "mobile";
 }) {
   const pathname = usePathname();
-  const { sidebarCollapsed, mobileNavOpen, setMobileNavOpen } = useUIStore();
-  const items = NAV_ITEMS.filter((item) => item.roles.includes(role));
 
-  const content = (
-    <nav className="flex flex-col gap-1 p-3">
+  const {
+    sidebarCollapsed,
+    mobileNavOpen,
+    setMobileNavOpen,
+  } = useUIStore();
+
+  const items = NAV_ITEMS.filter((item) =>
+    item.roles.includes(role)
+  );
+
+  const closeMobileNav = () => {
+    setMobileNavOpen(false);
+  };
+
+  const isActive = (href: string) => {
+    if (href === "/dashboard") {
+      return pathname === href;
+    }
+
+    return pathname === href || pathname.startsWith(`${href}/`);
+  };
+
+  // -----------------------------------------------
+  // BRAND
+  // -----------------------------------------------
+
+  const brandBlock = (compact: boolean) => (
+    <Link
+      href="/dashboard"
+      onClick={closeMobileNav}
+      className="flex min-w-0 items-center gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-primary"
+    >
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-accent/30 bg-accent/15 text-accent">
+        <HeartHandshake size={21} strokeWidth={2} />
+      </div>
+
+      {!compact && (
+        <div className="min-w-0 leading-tight">
+          <p className="truncate text-sm font-bold text-primary">
+            Maharana Pratap
+          </p>
+
+          <p className="mt-1 truncate text-[11px] font-medium text-text-secondary">
+            Gau Upchar Kendra · Sanganer
+          </p>
+        </div>
+      )}
+    </Link>
+  );
+
+  // -----------------------------------------------
+  // NAVIGATION
+  // -----------------------------------------------
+
+  const navigation = (
+    <nav
+      aria-label="Main navigation"
+      className="flex flex-col gap-1.5 p-3"
+    >
       {items.map((item) => {
-        const active = pathname.startsWith(item.href);
+        const active = isActive(item.href);
         const Icon = item.icon;
+
         return (
           <Link
             key={item.href}
             href={item.href}
-            onClick={() => setMobileNavOpen(false)}
+            onClick={closeMobileNav}
+            aria-current={active ? "page" : undefined}
+            title={sidebarCollapsed && variant === "desktop" ? item.label : undefined}
             className={cn(
-              "flex items-center gap-3 rounded-[var(--radius-button)] px-3 py-2.5 text-sm font-medium transition-colors",
+              "group relative flex min-h-11 items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium",
+              "transition-colors duration-200",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
               active
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "text-text-secondary hover:bg-[#efe8dc] hover:text-primary"
             )}
           >
-            <Icon size={18} strokeWidth={1.75} className="shrink-0" />
+            <Icon
+              size={19}
+              strokeWidth={1.8}
+              className="shrink-0"
+            />
+
             {(!sidebarCollapsed || variant === "mobile") && (
-              <span className="truncate">{item.label}</span>
+              <>
+                <span className="min-w-0 flex-1 truncate">
+                  {item.label}
+                </span>
+
+                {active && (
+                  <ChevronRight
+                    size={16}
+                    className="shrink-0 opacity-80"
+                  />
+                )}
+              </>
             )}
           </Link>
         );
@@ -76,63 +193,104 @@ export function Sidebar({
     </nav>
   );
 
-  const brandBlock = (compact: boolean) => (
-    <div className="flex items-center gap-2.5 min-w-0">
-      <div className="h-9 w-9 rounded-lg bg-accent/15 border border-accent/30 flex items-center justify-center shrink-0 text-accent">
-        <HeartHandshake size={18} strokeWidth={2} />
-      </div>
-      {!compact && (
-        <div className="min-w-0 leading-tight">
-          <div className="text-sm font-semibold text-primary truncate">
-            Maharana Pratap
-          </div>
-          <div className="text-[11px] font-medium text-text-secondary truncate">
-            Gau Upchar Kendra · Sanganer
-          </div>
-        </div>
-      )}
-    </div>
-  );
+  // -----------------------------------------------
+  // MOBILE DRAWER
+  // -----------------------------------------------
 
   if (variant === "mobile") {
     if (!mobileNavOpen) return null;
+
     return (
-      <div className="fixed inset-0 z-50 flex md:hidden">
-        <div className="w-72 bg-surface border-r border-border h-full overflow-y-auto">
-          <div className="flex items-center justify-between p-4 border-b border-border">
+      <div className="fixed inset-0 z-50 md:hidden">
+
+        {/* Overlay */}
+
+        <button
+          type="button"
+          aria-label="Close navigation menu"
+          onClick={closeMobileNav}
+          className="absolute inset-0 h-full w-full bg-black/40 backdrop-blur-[2px]"
+        />
+
+        {/* Drawer */}
+
+        <aside
+          id="mobile-sidebar"
+          aria-label="Mobile navigation"
+          className="absolute inset-y-0 left-0 flex h-full w-[min(85vw,320px)] flex-col border-r border-border bg-surface shadow-2xl animate-in slide-in-from-left duration-200"
+        >
+          {/* Header */}
+
+          <div className="flex min-h-16 items-center justify-between border-b border-border px-4 py-3">
             {brandBlock(false)}
+
             <button
-              onClick={() => setMobileNavOpen(false)}
+              type="button"
+              onClick={closeMobileNav}
               aria-label="Close navigation"
-              className="text-text-secondary hover:text-text"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-[#efe8dc] hover:text-primary"
             >
-              <X size={20} />
+              <X size={21} />
             </button>
           </div>
-          {content}
-        </div>
-        <div
-          className="flex-1 bg-black/30"
-          onClick={() => setMobileNavOpen(false)}
-        />
+
+          {/* Navigation */}
+
+          <div className="flex-1 overflow-y-auto overscroll-contain">
+            {navigation}
+          </div>
+
+          {/* Footer */}
+
+          <div className="border-t border-border px-4 py-4">
+            <p className="text-xs font-medium text-text-secondary">
+              Sanganer, Bhilwara
+            </p>
+
+            <p className="mt-1 text-[11px] text-text-muted">
+              Rajasthan, India
+            </p>
+          </div>
+        </aside>
       </div>
     );
   }
 
+  // -----------------------------------------------
+  // DESKTOP / TABLET SIDEBAR
+  // -----------------------------------------------
+
   return (
     <aside
       className={cn(
-        "hidden md:flex md:flex-col border-r border-border bg-surface h-screen sticky top-0 transition-all print:hidden",
+        "sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-border bg-surface transition-[width] duration-200 md:flex print:hidden",
         sidebarCollapsed ? "w-[72px]" : "w-64"
       )}
     >
-      <div className="h-16 flex items-center px-3.5 border-b border-border">
+      {/* Brand Header */}
+
+      <div
+        className={cn(
+          "flex h-16 shrink-0 items-center border-b border-border",
+          sidebarCollapsed ? "justify-center px-2" : "px-3.5"
+        )}
+      >
         {brandBlock(sidebarCollapsed)}
       </div>
-      <div className="flex-1 overflow-y-auto">{content}</div>
+
+      {/* Navigation */}
+
+      <div className="flex-1 overflow-y-auto overscroll-contain">
+        {navigation}
+      </div>
+
+      {/* Footer */}
+
       {!sidebarCollapsed && (
-        <div className="p-3 border-t border-border text-[11px] text-text-muted">
-          Sanganer, Bhilwara · Rajasthan
+        <div className="shrink-0 border-t border-border px-4 py-3">
+          <p className="text-[11px] font-medium text-text-muted">
+            Sanganer, Bhilwara · Rajasthan
+          </p>
         </div>
       )}
     </aside>

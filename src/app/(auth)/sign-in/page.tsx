@@ -16,18 +16,24 @@ export default function SignInPage() {
     setError(null);
     setLoading(true);
 
-    const { error: authErr } = await authClient.signIn.username({
-      username: username.trim().toLowerCase(),
-      password,
-    });
+    try {
+      const { error: authErr } = await authClient.signIn.username({
+        username: username.trim().toLowerCase(),
+        password,
+      });
 
-    if (authErr) {
-      setError(authErr.message ?? "Invalid username or password.");
+      if (authErr) {
+        setError(authErr.message ?? "Invalid username or password.");
+        setLoading(false);
+        return;
+      }
+
+      window.location.replace("/dashboard");
+    } catch(err) {
+      setError("Network error while signing in. Check your connection and try again.");
+      console.log(err);
       setLoading(false);
-      return;
     }
-
-    window.location.replace("/dashboard");
   };
 
   return (
@@ -38,7 +44,7 @@ export default function SignInPage() {
       >
         <div className="space-y-1">
           <span className="inline-block text-[11px] font-semibold uppercase tracking-wide text-accent bg-accent/10 px-2 py-0.5 rounded">
-            Sanganer, Jaipur
+            Sanganer, Bhilwara
           </span>
           <h1 className="text-lg font-semibold text-primary leading-snug">
             Maharana Pratap Gau Upchar Kendra

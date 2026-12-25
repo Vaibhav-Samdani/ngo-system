@@ -42,8 +42,12 @@ export function DonationEntryForm({
   const [fundId, setFundId] = useState(funds[0]?.id ?? "");
   const [amount, setAmount] = useState("");
   const [mode, setMode] = useState<RecordDonationInput["mode"]>("CASH");
+
+  const [purpose, setPurpose] = useState("");
+  const [description, setDescription] = useState("");
+
   const [donationDate, setDonationDate] = useState(
-    new Date().toISOString().slice(0, 10)
+    new Date().toISOString().slice(0, 10),
   );
   const [whatsappOptIn, setWhatsappOptIn] = useState(true);
   const [issue80G, setIssue80G] = useState(false);
@@ -104,6 +108,8 @@ export function DonationEntryForm({
         amount: Number(amount),
         mode,
         donationDate,
+        purpose,
+        description,
         issue80G,
       });
 
@@ -121,9 +127,12 @@ export function DonationEntryForm({
     <div className="mx-auto max-w-3xl space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-primary">Record Donation</h1>
+          <h1 className="text-xl font-semibold text-primary">
+            Record Donation
+          </h1>
           <p className="text-xs text-text-secondary">
-            Matches existing donors by phone or PAN; creates a new donor only when none exists.
+            Matches existing donors by phone or PAN; creates a new donor only
+            when none exists.
           </p>
         </div>
         <Link href="/donations/list">
@@ -143,13 +152,19 @@ export function DonationEntryForm({
       {saved && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs">
           <div>
-            Saved <span className="font-mono font-semibold">{saved.receiptNumber}</span>{" "}
+            Saved{" "}
+            <span className="font-mono font-semibold">
+              {saved.receiptNumber}
+            </span>{" "}
             under <span className="font-mono">{saved.donorCode}</span> (
-            {saved.createdNewDonor ? "new donor created" : "existing donor reused"}).
+            {saved.createdNewDonor
+              ? "new donor created"
+              : "existing donor reused"}
+            ).
           </div>
           <div className="flex items-center gap-3">
             <Link
-              href={`/donations/${saved.id}/receipt`}
+              href={`/receipts/${encodeURIComponent(saved.receiptNumber)}`}
               className="inline-flex items-center gap-1 font-medium text-primary underline underline-offset-4"
             >
               <Printer size={13} />
@@ -269,6 +284,34 @@ export function DonationEntryForm({
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               placeholder="1100"
+            />
+          </div>
+
+          {/* Donation Purpose */}
+          <div>
+            <label className="mb-1 block text-xs font-medium text-text-secondary">
+              Donation Purpose
+            </label>
+            <Input
+              type="text"
+              value={purpose}
+              onChange={(e) => setPurpose(e.target.value)}
+              placeholder="Birthday, Anniversary, Gau Seva, etc."
+            />
+          </div>
+
+          {/* Donation Description */}
+          <div className="sm:col-span-2">
+            <label className="mb-1 block text-xs font-medium text-text-secondary">
+              Description (optional)
+            </label>
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Additional details about this donation..."
+              rows={3}
+              maxLength={1000}
+              className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-primary/30"
             />
           </div>
 

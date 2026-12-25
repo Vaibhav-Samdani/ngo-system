@@ -6,6 +6,7 @@ import { z } from "zod";
 import { db } from "@/lib/db";
 import { requirePermission } from "@/lib/rbac";
 import { allocateNextReceiptNumber, isValidPan } from "@/lib/receipt-controls";
+import { postDonationToLedger } from "@/lib/accounting/post-ledger";
 
 const donationModeSchema = z.enum([
   "CASH",
@@ -20,7 +21,12 @@ const recordDonationSchema = z.object({
   donorId: z.string().optional(),
   donorName: z.string().trim().min(2, "Donor name is required").max(160),
   donorPhone: z.string().trim().optional().or(z.literal("")),
-  donorEmail: z.string().trim().email("Invalid email").optional().or(z.literal("")),
+  donorEmail: z
+    .string()
+    .trim()
+    .email("Invalid email")
+    .optional()
+    .or(z.literal("")),
   donorPan: z.string().trim().optional().or(z.literal("")),
   donorAddress: z.string().trim().max(300).optional().or(z.literal("")),
   whatsappOptIn: z.boolean().optional(),
@@ -29,6 +35,8 @@ const recordDonationSchema = z.object({
   mode: donationModeSchema,
   donationDate: z.string().optional(),
   issue80G: z.boolean().optional(),
+  purpose: z.string().trim().max(200).optional().or(z.literal("")),
+  description: z.string().trim().max(500).optional().or(z.literal("")),
 });
 
 export type RecordDonationInput = z.infer<typeof recordDonationSchema>;
@@ -55,7 +63,10 @@ export async function recordDonation(input: RecordDonationInput) {
   const data = parsed.data;
   const normalizedPhone = normalizePhone10(data.donorPhone);
   if (data.donorPhone && !normalizedPhone) {
-    return { ok: false as const, error: "Enter a valid 10-digit mobile number." };
+    return {
+      ok: false as const,
+      error: "Enter a valid 10-digit mobile number.",
+    };
   }
 
   const normalizedPan = data.donorPan ? data.donorPan.toUpperCase() : null;
@@ -90,7 +101,9 @@ export async function recordDonation(input: RecordDonationInput) {
       }
 
       if (!donor && normalizedPan) {
-        donor = await tx.donor.findFirst({ where: { panOrTaxId: normalizedPan } });
+        donor = await tx.donor.findFirst({
+          where: { panOrTaxId: normalizedPan },
+        });
       }
 
       let createdNewDonor = false;
@@ -124,7 +137,10 @@ export async function recordDonation(input: RecordDonationInput) {
         });
       }
 
-      const { receiptNumber } = await allocateNextReceiptNumber(tx, donationDate);
+      const { receiptNumber } = await allocateNextReceiptNumber(
+        tx,
+        donationDate,
+      );
       const effectivePan = donor.panOrTaxId ?? normalizedPan;
       const eligible80G = Boolean(data.issue80G && effectivePan);
 
@@ -138,6 +154,8 @@ export async function recordDonation(input: RecordDonationInput) {
           donationDate,
           status: "RECORDED",
           recordedById: actor.id,
+          purpose: data.purpose || null,
+          description: data.description || null,
         },
       });
 
@@ -150,6 +168,16 @@ export async function recordDonation(input: RecordDonationInput) {
           issuedCount: 1,
           lastIssuedAt: new Date(),
         },
+      });
+
+      // Automatically post DR Cash in Hand (1001) / CR Donation Income (4001)
+      await postDonationToLedger(tx, {
+        donationId: donation.id,
+        receiptNumber: donation.receiptNumber,
+        fundId: donation.fundId,
+        amount: donation.amount,
+        donationDate: donation.donationDate,
+        postedById: actor.id,
       });
 
       await tx.activityLog.create({
@@ -180,6 +208,8 @@ export async function recordDonation(input: RecordDonationInput) {
 
     revalidatePath("/donations");
     revalidatePath("/donations/list");
+    revalidatePath("/accounting");
+    revalidatePath("/accounting/accounts");
     return { ok: true as const, data: result };
   } catch (err) {
     return {

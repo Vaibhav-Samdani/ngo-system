@@ -25,7 +25,9 @@ export default async function DashboardLayout({
   return (
     <div className="min-h-screen flex bg-background text-text">
       <div className="print:hidden">
-        <Sidebar role={safeUser.role} />
+        {/* <Sidebar role={safeUser.role} /> */}
+        <Sidebar role={safeUser.role} variant="desktop" />
+        <Sidebar role={safeUser.role} variant="mobile" />
       </div>
       <div className="flex-1 flex flex-col min-w-0">
         <div className="print:hidden">

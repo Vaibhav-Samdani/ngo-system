@@ -153,17 +153,25 @@ enum DonationStatus {
   CANCELLED // reversed via a reversal journal entry, never deleted
 }
 
+
 model Donation {
   id              String         @id @default(cuid())
-  receiptNumber   String         @unique // sequential, human-readable: RCPT-2026-00001
+  receiptNumber   String         @unique
   donorId         String
   fundId          String
+
   amount          Decimal        @db.Decimal(14, 2)
   mode            DonationMode
   donationDate    DateTime       @default(now())
+
+  // Additional donation details
+  purpose         String?        // e.g. Birthday, Anniversary, Medical Help
+  description     String?        // Additional details about this donation
+
   status          DonationStatus @default(RECORDED)
   cancelledReason String?
   cancelledAt     DateTime?
+
   recordedById    String
   createdAt       DateTime       @default(now())
   updatedAt       DateTime       @updatedAt
@@ -179,6 +187,7 @@ model Donation {
   @@index([fundId])
   @@index([donationDate])
 }
+
 
 model ReceiptSequence {
   id         String @id @default(cuid())
@@ -228,7 +237,7 @@ model Account_ {
   name       String
   type       AccountType
   categoryId String
-  isSystem   Boolean     @default(false) // system accounts (Cash-in-Hand, Bank) can't be deleted
+  isSystem   Boolean     @default(false)
   isActive   Boolean     @default(true)
   createdAt  DateTime    @default(now())
   updatedAt  DateTime    @updatedAt
@@ -237,7 +246,9 @@ model Account_ {
   journalLines     JournalEntryLine[]
   bankAccount      BankAccount?
   cashTransactions CashTransaction[]
+  expenses         Expense[]          @relation("ExpenseCategoryAccount")
 
+  @@index([type, isActive])
   @@map("ledger_account")
 }
 
@@ -335,6 +346,7 @@ model Expense {
   needsChecker   Boolean       @default(false)
   checkedById    String?
   checkedAt      DateTime?
+  categoryAccount   Account_      @relation("ExpenseCategoryAccount", fields: [categoryAccountId], references: [id])
 
   @@index([expenseDate])
   @@index([fundId])

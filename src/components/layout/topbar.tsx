@@ -5,6 +5,7 @@ import { LogOut } from "lucide-react";
 import { authClient } from "@/lib/auth-client";
 import type { Role } from "@/lib/rbac";
 import { Button } from "@/components/ui/button";
+import { MobileMenuButton } from "../mobile-menu-button";
 
 function getInitials(name?: string | null): string {
   const parts = (name ?? "").trim().split(/\s+/).filter(Boolean);
@@ -37,6 +38,7 @@ export function Topbar({ user }: { user?: TopbarUser | null }) {
 
   return (
     <header className="h-14 border-b border-border bg-surface px-4 md:px-6 flex items-center justify-between gap-4">
+      <MobileMenuButton />
       <div className="min-w-0">
         <p className="text-sm font-semibold text-primary truncate">
           {process.env.NEXT_PUBLIC_ORG_NAME ??
